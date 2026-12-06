@@ -25,7 +25,7 @@
       const extra = document.createElement("div");
       extra.dataset.equipmentExtra = "";
       extra.className = "equipment-extra";
-      extra.innerHTML = `<p><b>Quantidade de páginas:</b> ${U.esc(order.pageCount || "Não informado")}</p><p><b>Primeira impressão:</b> ${U.esc(order.firstPrintInfo || "Não informado")}</p><p><b>Garantia:</b> ${U.esc(order.warrantyInfo || "Não informada")}</p>`;
+      extra.innerHTML = `<p><b>Quantidade de páginas:</b> ${U.esc(order.pageCount || "Não informado")}</p>`;
       summary.insertBefore(extra, summary.querySelector("h3"));
     }
     if (summary) {
@@ -75,29 +75,8 @@
     });
   }
 
-  function showApprovedBudgets() {
-    document.querySelectorAll("[data-budget-edit]").forEach(button => {
-      const row = button.closest("tr");
-      const approved = [...row.querySelectorAll(".badge")].some(badge => badge.textContent.trim() === "Aprovado");
-      row.hidden = !approved;
-    });
-  }
-
-  function enhanceDashboard() {
-    const metrics = document.querySelector(".metrics");
-    const dashboardVisible = location.hash.replace("#", "") === "dashboard" || !location.hash;
-    if (!metrics || !dashboardVisible || metrics.querySelector("[data-approved-budgets]")) return;
-    const approved = Store.all("budgets").filter(budget => budget.status === "Aprovado");
-    const total = approved.reduce((sum, budget) => sum + U.num(budget.total), 0);
-    const card = document.createElement("button");
-    card.className = "metric metric-link";
-    card.dataset.approvedBudgets = "";
-    card.innerHTML = `<small>Orçamentos aprovados</small><strong>${approved.length}</strong><em>${U.money(total)}</em>`;
-    metrics.append(card);
-  }
-
   function updateActiveEquipmentMetric() {
-    const card = [...document.querySelectorAll(".metrics .metric")].find(item => item.querySelector("small")?.textContent.trim() === "Equipamentos");
+    const card = [...document.querySelectorAll(".metrics .metric")].find(item => item.querySelector(".metric-label, small")?.textContent.trim() === "Equipamentos");
     if (!card) return;
     const activeTotal = Store.all("orders").filter(order => order.status !== "Entregue").length;
     const value = card.querySelector("strong");
@@ -114,11 +93,10 @@
       "Aguardando peça": "part-wait",
       "Em manutenção": "maintenance",
       "Prontas": "ready",
-      "Entregues": "delivered",
-      "Orçamentos aprovados": "approved"
+      "Entregues": "delivered"
     };
     document.querySelectorAll(".metrics .metric").forEach(card => {
-      const label = card.querySelector("small")?.textContent.trim();
+      const label = card.querySelector(".metric-label, small")?.textContent.trim();
       if (label && tones[label]) card.dataset.metricTone = tones[label];
     });
   }
@@ -127,7 +105,6 @@
     enhanceOrderDetails();
     enhanceOrderRows();
     enhanceBudgets();
-    enhanceDashboard();
     updateActiveEquipmentMetric();
     styleDashboardMetrics();
     syncBottomNavigation();
@@ -140,14 +117,28 @@
       window.Mello.App.route("ordens");
       return;
     }
-    if (event.target.closest("[data-approved-budgets]")) {
-      window.Mello.App.route("orcamentos");
-      setTimeout(showApprovedBudgets, 0);
-    }
     if (event.target.closest(".mobile-bottom-nav [data-route]")) setTimeout(syncBottomNavigation, 0);
   });
 
   new MutationObserver(enhance).observe(document.body, { childList: true, subtree: true });
   window.addEventListener("hashchange", syncBottomNavigation);
+  const renderDashboardOnBack = () => {
+    document.getElementById("modalRoot").innerHTML = "";
+    window.Mello.App.state.route = "dashboard";
+    window.Mello.App.state.query = "";
+    window.Mello.App.state.status = "";
+    history.replaceState({ route: "dashboard" }, "", "#dashboard");
+    window.Mello.App.render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  history.replaceState({ route: window.Mello.App.state.route }, "", location.hash || "#dashboard");
+  window.addEventListener("popstate", renderDashboardOnBack);
+  const updateBrasiliaClock = () => {
+    const now = new Date(), time = document.getElementById("clockTime"), date = document.getElementById("clockDate");
+    if (time) time.textContent = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+    if (date) date.textContent = now.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", timeZone: "America/Sao_Paulo" });
+  };
+  updateBrasiliaClock();
+  setInterval(updateBrasiliaClock, 500);
   enhance();
 })();
