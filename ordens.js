@@ -5,6 +5,7 @@
   function orderForm(o) {
     const clients = Store.all("clients"), equipment = [o?.brand, o?.model].filter(Boolean).join(" ").trim();
     return `<form class="form-grid compact-order-form" id="orderForm"><input type="hidden" name="id" value="${U.esc(o?.id || "")}"><div class="field full mobile-return-row"><button type="button" class="btn return-to-list" data-close>← Voltar para Ordens</button></div>
+      <div class="field full voice-order-card"><div class="voice-order-copy"><strong>Preencher por voz</strong><small>Fale o cliente, equipamento, número de série e defeito.</small><div class="voice-transcript" data-voice-transcript hidden></div></div><button type="button" class="btn voice-order-button" data-voice-order aria-label="Preencher ordem por voz"><span class="voice-mic">●</span><span data-voice-label>Gravar áudio</span></button></div>
       <div class="field full client-picker"><label>Cliente *</label><div class="client-picker-actions"><input type="search" data-client-search placeholder="Digite nome, telefone, CPF ou CNPJ" autocomplete="off"><button type="button" class="btn" data-new-client>＋ Cadastrar novo cliente</button></div><input type="hidden" name="clientId" value="${U.esc(o?.clientId||"")}"><div class="client-selected" data-client-selected hidden></div><div class="client-results" data-client-results hidden></div><small class="muted" data-client-search-result>Digite pelo menos 2 caracteres para localizar um cliente.</small></div>
       <div class="field full" id="inlineClient" hidden><div class="card"><div class="card-head"><h2>Novo cliente</h2><div class="actions"><span class="badge">Será salvo junto com a OS</span><button type="button" class="btn small" data-cancel-new-client>Cancelar</button></div></div><div class="form-grid"><div class="field"><label>Nome / Razão social *</label><input name="newClientName"></div><div class="field"><label>CPF</label><input name="newClientCpf"></div><div class="field"><label>CNPJ</label><div class="input-action"><input name="newClientCnpj"><button type="button" class="btn small" data-lookup-cnpj data-prefix="newClient">Buscar</button></div></div><div class="field"><label>CEP</label><div class="input-action"><input name="newClientCep"><button type="button" class="btn small" data-lookup-cep data-prefix="newClient">Buscar</button></div></div><div class="field"><label>Telefone</label><input name="newClientPhone"></div><div class="field"><label>WhatsApp</label><input name="newClientWhatsapp"></div><div class="field"><label>E-mail</label><input name="newClientEmail" type="email"></div><div class="field"><label>Endereço</label><input name="newClientAddress"></div><div class="field full"><label>Observações do cliente</label><textarea name="newClientNotes"></textarea></div></div></div></div>
       <div class="field compact-span-2"><label>Status</label><select name="status">${statuses.map(s=>`<option ${o?.status===s?"selected":""}>${s}</option>`).join("")}</select></div><div class="field compact-span-2"><label>Data e hora de entrada (Brasília)</label><input type="datetime-local" name="receivedAt" value="${U.esc(U.brasiliaDateTimeInput(o?.receivedAt))}"></div>
@@ -40,7 +41,41 @@
     clientSearch.oninput=U.debounce(e=>renderClients(e.target.value),120);
     root.querySelector("[data-new-client]").onclick=()=>{select.value="__new__";inline.hidden=false;results.hidden=true;clientSearch.value="";selected.hidden=true;clientSearch.hidden=true;root.querySelector("[name=newClientName]").required=true;root.querySelector("[name=newClientName]").focus()};
     root.querySelector("[data-cancel-new-client]").onclick=()=>{select.value="";inline.hidden=true;root.querySelector("[name=newClientName]").required=false;clientSearch.hidden=false;clientSearch.focus();clientResult.textContent="Digite pelo menos 2 caracteres para localizar um cliente."};
+    setupVoiceOrder(root,{clients,select,inline,clientSearch,results,selected,showSelected});
     showSelected();window.Mello.Clients?.setupLookups(root);
+  }
+  function cleanSpeechValue(value){return (value||"").replace(/^[\s,:;-]+|[\s,:;-]+$/g,"").replace(/\s+/g," ").trim()}
+  function speechPart(text,start,end){
+    const match=text.match(new RegExp(`(?:${start})\\s*(.+?)(?=\\s*(?:${end})\\b|$)`,"i"));
+    return cleanSpeechValue(match?.[1]);
+  }
+  function parseVoiceOrder(transcript){
+    const text=cleanSpeechValue(transcript);
+    const client=speechPart(text,"(?:cliente(?: é| e|:)?|para o cliente|para a cliente)","(?:equipamento|impressora|marca|modelo|n[uú]mero de s[eé]rie|serial|defeito|problema|observa[cç][aã]o)");
+    const serial=speechPart(text,"(?:n[uú]mero de s[eé]rie|serial)(?: é| e|:)?","(?:cliente|defeito|problema|equipamento|impressora|marca|modelo|observa[cç][aã]o)");
+    const defect=speechPart(text,"(?:defeito|problema)(?: é| e| apresentado| informado|:)?","(?:cliente|equipamento|impressora|marca|modelo|n[uú]mero de s[eé]rie|serial|observa[cç][aã]o)");
+    let equipment=speechPart(text,"(?:equipamento|impressora|marca e modelo|marca|modelo)(?: é| e|:)?","(?:cliente|n[uú]mero de s[eé]rie|serial|defeito|problema|observa[cç][aã]o)");
+    if(!equipment){const prefix=text.split(/\b(?:n[uú]mero de s[eé]rie|serial|cliente|defeito|problema)\b/i)[0];equipment=cleanSpeechValue(prefix.replace(/^(?:(?:adicione|adicionar|registre|registrar|crie|criar|nova|novo|uma|um|a|o|entrada|pra mim|para mim|de|do|da|equipamento|impressora|na|assist[eê]ncia|t[eé]cnica|ordem|os)\s+)+/i,""))}
+    return {client,equipment,serial,defect};
+  }
+  function setupVoiceOrder(root,ui){
+    const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const button=root.querySelector("[data-voice-order]"),label=root.querySelector("[data-voice-label]"),transcriptBox=root.querySelector("[data-voice-transcript]");
+    if(!button)return;
+    if(!SpeechRecognition){button.disabled=true;label.textContent="Voz indisponível";button.title="Use o Chrome ou Edge atualizado para preencher por voz.";return}
+    const recognition=new SpeechRecognition();recognition.lang="pt-BR";recognition.interimResults=false;recognition.continuous=false;recognition.maxAlternatives=1;
+    let listening=false;
+    const setListening=active=>{listening=active;button.classList.toggle("is-listening",active);label.textContent=active?"Ouvindo…":"Gravar áudio"};
+    button.onclick=()=>{if(listening){recognition.stop();return}try{recognition.start()}catch(error){U.toast("Não foi possível iniciar o microfone.","error")}};
+    recognition.onstart=()=>{setListening(true);transcriptBox.hidden=false;transcriptBox.textContent="Pode falar. Exemplo: cliente João, impressora HP 9020, serial 123, defeito não imprime."};
+    recognition.onend=()=>setListening(false);
+    recognition.onerror=event=>{setListening(false);const denied=event.error==="not-allowed"||event.error==="service-not-allowed";transcriptBox.hidden=false;transcriptBox.textContent=denied?"Permita o uso do microfone no navegador e tente novamente.":"Não consegui entender o áudio. Toque no microfone e fale novamente.";U.toast(denied?"O acesso ao microfone foi bloqueado.":"Áudio não reconhecido.","error")};
+    recognition.onresult=event=>{
+      const transcript=event.results?.[0]?.[0]?.transcript||"",data=parseVoiceOrder(transcript);transcriptBox.hidden=false;transcriptBox.innerHTML=`<b>Entendi:</b> ${U.esc(transcript)}`;
+      if(data.equipment)root.querySelector("[name=equipment]").value=data.equipment;if(data.serial)root.querySelector("[name=serial]").value=data.serial;if(data.defect)root.querySelector("[name=reportedDefect]").value=data.defect;
+      if(data.client){const normalized=U.normalize(data.client),exact=ui.clients.find(c=>U.normalize(c.name)===normalized),partial=ui.clients.filter(c=>U.normalize(c.name).includes(normalized)||normalized.includes(U.normalize(c.name))),found=exact||(partial.length===1?partial[0]:null);if(found){ui.select.value=found.id;ui.inline.hidden=true;ui.results.hidden=true;ui.clientSearch.value="";ui.showSelected()}else{ui.select.value="__new__";ui.inline.hidden=false;ui.results.hidden=true;ui.selected.hidden=true;ui.clientSearch.hidden=true;const name=root.querySelector("[name=newClientName]");name.required=true;name.value=data.client}}
+      const filled=[data.client&&"cliente",data.equipment&&"equipamento",data.serial&&"serial",data.defect&&"defeito"].filter(Boolean);U.toast(filled.length?`Preenchi ${filled.join(", ")}. Confira antes de salvar.`:"Ouvi o áudio, mas não identifiquei os campos. Tente falar os nomes dos campos.",filled.length?"success":"error");
+    };
   }
   async function saveFrom(root, old) {
     const f = root.querySelector("form"); if (!f.reportValidity()) return false;
