@@ -35,6 +35,11 @@
     if (!valid(x)) throw new Error("Este arquivo não é um backup válido do Mello OS.");
     localStorage.setItem(PREV, JSON.stringify(db)); db = JSON.parse(JSON.stringify(x)); db.soldEquipment ||= []; persist(emit); return db;
   }
-  window.addEventListener("storage", e => { if (e.key === KEY) { load(); U.toast("Dados atualizados por outra aba."); } });
+  // Sincroniza alterações de outras abas sem interromper o trabalho com avisos repetidos.
+  window.addEventListener("storage", e => {
+    if (e.key !== KEY) return;
+    load();
+    window.dispatchEvent(new CustomEvent("mello:changed", { detail: { source: "storage" } }));
+  });
   window.Mello.Store = { load, persist, all, get, save, remove, activity, nextOrderNumber, restore, snapshot: () => JSON.parse(JSON.stringify(db)), defaults };
 })();
